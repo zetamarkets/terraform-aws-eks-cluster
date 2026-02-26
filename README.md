@@ -322,6 +322,11 @@ Module usage with two unmanaged worker groups:
 > for more information on the challenges and workarounds that were required prior to v3.
 
 > [!IMPORTANT]
+> This module supports EKS Auto Mode through the `auto_mode_config` input.
+> For an in-place migration path that avoids EKS control-plane replacement,
+> see [EKS Auto Mode Migration Guide](./docs/migration-v4-auto-mode.md).
+
+> [!IMPORTANT]
 > In Cloud Posse's examples, we avoid pinning modules to specific versions to prevent discrepancies between the documentation
 > and the latest released versions. However, for your own projects, we strongly advise pinning each module to the exact version
 > you're using. This practice ensures the stability of your infrastructure. Additionally, we recommend implementing a systematic

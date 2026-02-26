@@ -328,5 +328,10 @@ usage: |-
   > many issues you may read about that had affected prior versions. See the version 2 README and release notes
   > for more information on the challenges and workarounds that were required prior to v3.
 
+  > [!IMPORTANT]
+  > This module supports EKS Auto Mode through the `auto_mode_config` input.
+  > For an in-place migration path that avoids EKS control-plane replacement,
+  > see [EKS Auto Mode Migration Guide](./docs/migration-v4-auto-mode.md).
+
 include: []
 contributors: []

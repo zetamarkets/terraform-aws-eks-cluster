@@ -46,6 +46,22 @@ output "eks_cluster_role_arn" {
   value       = local.eks_service_role_arn
 }
 
+output "eks_auto_mode_node_iam_role_arn" {
+  description = "ARN of the IAM role used by EKS Auto Mode nodes (created by this module or provided via `auto_mode_config.node_role_arn`)"
+  value       = local.auto_mode_node_role_arn
+}
+
+output "eks_cluster_auto_mode_config" {
+  description = "EKS Auto Mode settings reported by the EKS API"
+  value = {
+    enabled                = try(one(aws_eks_cluster.default[*].compute_config[0].enabled), null)
+    node_pools             = try(tolist(one(aws_eks_cluster.default[*].compute_config[0].node_pools)), [])
+    node_role_arn          = try(one(aws_eks_cluster.default[*].compute_config[0].node_role_arn), null)
+    load_balancing_enabled = try(one(aws_eks_cluster.default[*].kubernetes_network_config[0].elastic_load_balancing[0].enabled), null)
+    block_storage_enabled  = try(one(aws_eks_cluster.default[*].storage_config[0].block_storage[0].enabled), null)
+  }
+}
+
 output "eks_cluster_ipv4_service_cidr" {
   description = <<-EOT
     The IPv4 CIDR block that Kubernetes pod and service IP addresses are assigned from

@@ -2,6 +2,17 @@ locals {
   create_eks_service_role = local.enabled && var.create_eks_service_role
 
   eks_service_role_arn = local.create_eks_service_role ? one(aws_iam_role.default[*].arn) : var.eks_cluster_service_role_arn
+
+  auto_mode_cluster_iam_policy_names = toset([
+    "AmazonEKSComputePolicy",
+    "AmazonEKSBlockStoragePolicy",
+    "AmazonEKSLoadBalancingPolicy",
+    "AmazonEKSNetworkingPolicy",
+  ])
+
+  attach_auto_mode_cluster_iam_policies = local.auto_mode_enabled && local.create_eks_service_role
+
+  auto_mode_node_iam_role_name = coalesce(var.auto_mode_node_iam_role_name, "${module.label.id}-auto-node")
 }
 
 data "aws_iam_policy_document" "assume_role" {
@@ -9,7 +20,7 @@ data "aws_iam_policy_document" "assume_role" {
 
   statement {
     effect  = "Allow"
-    actions = ["sts:AssumeRole"]
+    actions = ["sts:AssumeRole", "sts:TagSession"]
 
     principals {
       type        = "Service"
@@ -39,6 +50,46 @@ resource "aws_iam_role_policy_attachment" "amazon_eks_service_policy" {
 
   policy_arn = format("arn:%s:iam::aws:policy/AmazonEKSServicePolicy", one(data.aws_partition.current[*].partition))
   role       = one(aws_iam_role.default[*].name)
+}
+
+resource "aws_iam_role_policy_attachment" "amazon_eks_auto_mode_cluster" {
+  for_each = local.attach_auto_mode_cluster_iam_policies ? local.auto_mode_cluster_iam_policy_names : toset([])
+
+  policy_arn = format("arn:%s:iam::aws:policy/%s", one(data.aws_partition.current[*].partition), each.value)
+  role       = one(aws_iam_role.default[*].name)
+}
+
+data "aws_iam_policy_document" "auto_mode_node_assume_role" {
+  count = local.create_auto_mode_node_iam_role ? 1 : 0
+
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["ec2.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "auto_mode_node" {
+  count = local.create_auto_mode_node_iam_role ? 1 : 0
+
+  name                 = local.auto_mode_node_iam_role_name
+  assume_role_policy   = one(data.aws_iam_policy_document.auto_mode_node_assume_role[*].json)
+  tags                 = module.label.tags
+  permissions_boundary = var.permissions_boundary
+}
+
+resource "aws_iam_role_policy_attachment" "amazon_eks_auto_mode_node" {
+  for_each = local.create_auto_mode_node_iam_role ? toset([
+    "AmazonEKSWorkerNodeMinimalPolicy",
+    "AmazonEC2ContainerRegistryPullOnly",
+  ]) : toset([])
+
+  policy_arn = format("arn:%s:iam::aws:policy/%s", one(data.aws_partition.current[*].partition), each.value)
+  role       = one(aws_iam_role.auto_mode_node[*].name)
 }
 
 # AmazonEKSClusterPolicy managed policy doesn't contain all necessary permissions to create

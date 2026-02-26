@@ -206,6 +206,59 @@ variable "bootstrap_self_managed_addons_enabled" {
   default     = null
 }
 
+variable "auto_mode_config" {
+  type = object({
+    enabled       = bool
+    node_pools    = optional(set(string), [])
+    node_role_arn = optional(string, null)
+  })
+  description = <<-EOT
+    Configuration for EKS Auto Mode.
+    Set to `null` (default) to leave Auto Mode unmanaged by this module.
+    When set, this module configures all three Auto Mode capabilities together:
+    compute, block storage, and load balancing.
+    `node_pools` controls built-in NodePools and supports `general-purpose` and `system`.
+    EOT
+  default     = null
+
+  validation {
+    condition = var.auto_mode_config == null || length(setsubtract(
+      var.auto_mode_config.node_pools,
+      toset(["general-purpose", "system"])
+    )) == 0
+    error_message = "auto_mode_config.node_pools may only contain `general-purpose` and `system`."
+  }
+
+  validation {
+    condition = var.auto_mode_config == null || !var.auto_mode_config.enabled || (
+      try(tonumber(split(".", var.kubernetes_version)[0]), 0) > 1 || (
+        try(tonumber(split(".", var.kubernetes_version)[0]), 0) == 1 &&
+        try(tonumber(split(".", var.kubernetes_version)[1]), 0) >= 29
+      )
+    )
+    error_message = "EKS Auto Mode requires `kubernetes_version` 1.29 or newer."
+  }
+
+  validation {
+    condition = var.auto_mode_config == null || !var.auto_mode_config.enabled || length(var.auto_mode_config.node_pools) == 0 || (
+      try(trimspace(var.auto_mode_config.node_role_arn), "") != "" || var.auto_mode_create_node_iam_role
+    )
+    error_message = "When built-in Auto Mode node pools are enabled, set auto_mode_config.node_role_arn or set auto_mode_create_node_iam_role = true."
+  }
+}
+
+variable "auto_mode_create_node_iam_role" {
+  type        = bool
+  description = "Create an IAM role for EKS Auto Mode built-in node pools when `auto_mode_config.enabled` is true, `node_pools` is non-empty, and no `auto_mode_config.node_role_arn` is provided"
+  default     = true
+}
+
+variable "auto_mode_node_iam_role_name" {
+  type        = string
+  description = "Optional custom IAM role name for EKS Auto Mode nodes when this module creates it"
+  default     = null
+}
+
 variable "upgrade_policy" {
   type = object({
     support_type = optional(string, null)

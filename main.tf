@@ -3,6 +3,27 @@ locals {
 
   use_ipv6 = var.kubernetes_network_ipv6_enabled
 
+  auto_mode_managed             = local.enabled && var.auto_mode_config != null
+  auto_mode_enabled             = local.auto_mode_managed && var.auto_mode_config.enabled
+  auto_mode_node_pools          = local.auto_mode_managed ? tolist(var.auto_mode_config.node_pools) : []
+  auto_mode_node_role_arn_input = local.auto_mode_managed ? try(trimspace(var.auto_mode_config.node_role_arn), "") : ""
+
+  create_auto_mode_node_iam_role = local.auto_mode_enabled && var.auto_mode_create_node_iam_role && length(local.auto_mode_node_pools) > 0 && local.auto_mode_node_role_arn_input == ""
+
+  auto_mode_node_role_arn = local.auto_mode_enabled ? (
+    local.auto_mode_node_role_arn_input != "" ? local.auto_mode_node_role_arn_input : (
+      local.create_auto_mode_node_iam_role ? one(aws_iam_role.auto_mode_node[*].arn) : null
+    )
+  ) : null
+
+  bootstrap_self_managed_addons = var.auto_mode_config != null ? false : var.bootstrap_self_managed_addons_enabled
+
+  kubernetes_network_config = merge(
+    local.use_ipv6 ? { ip_family = "ipv6" } : {},
+    !local.use_ipv6 && var.service_ipv4_cidr != null ? { service_ipv4_cidr = var.service_ipv4_cidr } : {},
+    local.auto_mode_managed ? { elastic_load_balancing_enabled = var.auto_mode_config.enabled } : {},
+  )
+
   eks_cluster_id = one(aws_eks_cluster.default[*].id)
 
   cluster_encryption_config = {
@@ -62,7 +83,7 @@ resource "aws_eks_cluster" "default" {
   role_arn                      = local.eks_service_role_arn
   version                       = var.kubernetes_version
   enabled_cluster_log_types     = var.enabled_cluster_log_types
-  bootstrap_self_managed_addons = var.bootstrap_self_managed_addons_enabled
+  bootstrap_self_managed_addons = local.bootstrap_self_managed_addons
 
   access_config {
     authentication_mode                         = var.access_config.authentication_mode
@@ -73,7 +94,13 @@ resource "aws_eks_cluster" "default" {
     # bootstrap_cluster_creator_admin_permissions is documented as only applying
     # to the initial creation of the cluster, and being unreliable afterward,
     # so we want to ignore it except at cluster creation time.
-    ignore_changes = [access_config[0].bootstrap_cluster_creator_admin_permissions]
+    # bootstrap_self_managed_addons is also creation-time only and changing it
+    # would force cluster replacement. We ignore changes to allow enabling
+    # Auto Mode on existing clusters without replacing the control plane.
+    ignore_changes = [
+      access_config[0].bootstrap_cluster_creator_admin_permissions,
+      bootstrap_self_managed_addons,
+    ]
   }
 
   dynamic "encryption_config" {
@@ -97,16 +124,35 @@ resource "aws_eks_cluster" "default" {
   }
 
   dynamic "kubernetes_network_config" {
-    for_each = local.use_ipv6 ? [] : compact([var.service_ipv4_cidr])
+    for_each = length(local.kubernetes_network_config) > 0 ? [local.kubernetes_network_config] : []
     content {
-      service_ipv4_cidr = kubernetes_network_config.value
+      ip_family         = lookup(kubernetes_network_config.value, "ip_family", null)
+      service_ipv4_cidr = lookup(kubernetes_network_config.value, "service_ipv4_cidr", null)
+
+      dynamic "elastic_load_balancing" {
+        for_each = lookup(kubernetes_network_config.value, "elastic_load_balancing_enabled", null) != null ? [kubernetes_network_config.value.elastic_load_balancing_enabled] : []
+        content {
+          enabled = elastic_load_balancing.value
+        }
+      }
     }
   }
 
-  dynamic "kubernetes_network_config" {
-    for_each = local.use_ipv6 ? [true] : []
+  dynamic "compute_config" {
+    for_each = local.auto_mode_managed ? [var.auto_mode_config] : []
     content {
-      ip_family = "ipv6"
+      enabled       = compute_config.value.enabled
+      node_pools    = compute_config.value.enabled ? local.auto_mode_node_pools : []
+      node_role_arn = compute_config.value.enabled ? local.auto_mode_node_role_arn : null
+    }
+  }
+
+  dynamic "storage_config" {
+    for_each = local.auto_mode_managed ? [var.auto_mode_config] : []
+    content {
+      block_storage {
+        enabled = storage_config.value.enabled
+      }
     }
   }
 
@@ -151,6 +197,8 @@ resource "aws_eks_cluster" "default" {
     aws_iam_role_policy_attachment.cluster_elb_service_role,
     aws_iam_role_policy_attachment.amazon_eks_cluster_policy,
     aws_iam_role_policy_attachment.amazon_eks_service_policy,
+    aws_iam_role_policy_attachment.amazon_eks_auto_mode_cluster,
+    aws_iam_role_policy_attachment.amazon_eks_auto_mode_node,
     aws_kms_alias.cluster,
     aws_cloudwatch_log_group.default,
     var.associated_security_group_ids,
